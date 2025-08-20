@@ -15,8 +15,12 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
-from django.urls import path
+from django.urls import path, include
+from core import views
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    path("admin/", admin.site.urls),                # admin de Django
+    path("", views.home, name="home"),              # nuestra página principal
+    path("django_plotly_dash/", include("django_plotly_dash.urls")),  # rutas necesarias para Dash
+    path("tableros/picking/", views.picking, name="picking"),  # Ruta del Picking
 ]

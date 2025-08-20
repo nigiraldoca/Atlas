@@ -44,7 +44,7 @@ AUTH = os.getenv("BO_AUTH")
 #____________Generar la extracción del reporte desde BO___________#
 
 # Usar BO_Reports_Finder para descargar el reporte
-raw_csv = os.path.join(os.getcwd(), '_data', 'bronze', 'productividad_picking_letdown.csv')
+raw_csv = os.path.join(os.getcwd(), 'data', 'bronze', 'productividad_picking_letdown.csv')
 bo = BO_Reports_Finder(user=USER, password=PWD, auth_method=AUTH)
 csv_file = bo.descargar_csv_bo(document_id="264906411", file_path=raw_csv, convertir_a_gz=True)
 bo.logout()
