@@ -1,5 +1,7 @@
 #_________Importar Librerías_________#
 
+import duckdb
+
 # os
 import os
 
@@ -16,9 +18,6 @@ import pandas as pd
 
 # date
 from datetime import date
-
-# duckdb
-import duckdb
 
 
 # Obtener los módulos adicionales
@@ -44,7 +43,7 @@ AUTH = os.getenv("BO_AUTH")
 #____________Generar la extracción del reporte desde BO___________#
 
 # Usar BO_Reports_Finder para descargar el reporte
-raw_csv = os.path.join(os.getcwd(), 'data', 'bronze', 'productividad_picking_letdown.csv')
+raw_csv = os.path.join(os.getcwd(), '_data', 'bronze', 'productividad_picking_letdown.csv')
 bo = BO_Reports_Finder(user=USER, password=PWD, auth_method=AUTH)
 csv_file = bo.descargar_csv_bo(document_id="264906411", file_path=raw_csv, convertir_a_gz=True)
 bo.logout()
@@ -79,4 +78,35 @@ con.execute(f"""
 CREATE OR REPLACE VIEW productividad_pl AS
 SELECT * FROM read_parquet('{SILVER}/**/*.parquet');
 """)
+con.close()
+
+
+
+#____________________Obtener la capa gold enriqueciendo los datos___________________#
+
+# Leer catálogo de CEDIs (lookup desde Excel)
+cedis_file = os.path.join(BASE, "lookups", "Centros de Distribución.xlsx")
+cedis_df = pd.read_excel(cedis_file, dtype={"Cod. Cedi": str, "Cuentas": str})
+
+# Conectar a DuckDB (Gold DB)
+con = duckdb.connect(GOLD_DB)
+
+# Registrar el DataFrame de catálogos como tabla temporal
+con.register("cedis_df", cedis_df)
+
+# Crear vista enriquecida en Gold
+con.execute(f"""
+CREATE OR REPLACE TABLE productividad_gold AS
+SELECT
+    s.*,
+    c."Nombre Cedi",
+    c."ZONA" AS Zona,
+    c."Operación"
+FROM read_parquet('{SILVER}/**/*.parquet') s
+LEFT JOIN cedis_df c
+ON s."Cod. Cedi" = c."Cod. Cedi";
+""")
+
+print(con.execute("PRAGMA table_info(productividad_gold)").fetchdf())
+
 con.close()

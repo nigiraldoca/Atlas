@@ -1,99 +1,23 @@
-from __future__ import annotations
 import os
 import duckdb
-import pandas as pd
 from functools import lru_cache
+import pandas as pd
 
+# Cargar variables de entorno
+from dotenv import load_dotenv
+load_dotenv()
 
-# Importar la ruta de la data silver
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except Exception:
-    pass
+# Ruta a GOLD DB (DuckDB)
+GOLD_DB = os.getenv("GOLD_DB")
 
-
-
-#_________________Importar los datos de Parquet_________________________#
-
-# Directorio base de SILVER y subcarpeta específica
-SILVER_DIR_GEN = os.getenv("SILVER_DIR") 
-SILVER_DIR = os.path.join(SILVER_DIR_GEN or "", "productividad_picking_letdown")
-
-# Picking_repo: rutas y glob
-def _silver_glob() -> str:
-    if not SILVER_DIR:
-        return ""
-    if not os.path.isdir(SILVER_DIR):
-        return ""
-    # Normaliza a forward slashes para DuckDB
-    path = SILVER_DIR.replace("\\", "/")
-    return f"{path}/**/*.parquet"
-
-# Función para hacer un DEBUG del contenido del silver repo
-def _check_silver_diagnostics() -> dict:
-    """Para debug rápido desde consola o vista /health."""
-    path = _silver_glob()
-    if not path:
-        return {
-            "ok": False,
-            "reason": "SILVER_DIR vacío o carpeta no existe",
-            "SILVER_DIR": SILVER_DIR_GEN,
-            "SILVER_DIR_RESUELTO": SILVER_DIR,
-        }
-    # Conteo de archivos (barato)
-    import glob
-    files = glob.glob(path.replace("/**/", "/**/"), recursive=True)
-    return {
-        "ok": len(files) > 0,
-        "reason": None if files else "No se encontraron .parquet",
-        "SILVER_DIR": SILVER_DIR,
-        "files_count": len(files),
-        "sample": files[:5],
-    }
-
-# Generar la conexión al duckdb
 def _conn():
-    # DB en memoria; DuckDB leerá directamente los Parquet
-    return duckdb.connect()
-
-
-
-#_______________Generar la consulta de SQL________________#
-
-# Obtener una lista de los filtros que se van a realizar
-@lru_cache(maxsize=32)
-def get_filter_options() -> dict:
-    globp = _silver_glob()
-    if not globp:
-        return {"cedis": [], "tipos_udt": [], "fecha_min": None, "fecha_max": None}
-
-    con = _conn()
-    sql = f"""
-        WITH base AS (
-            SELECT
-                CAST("Fecha" AS DATE) AS fecha,
-                "Cod. Cedi" AS cedi,
-                "Tipo UDT+" AS tipo_udt
-            FROM read_parquet('{globp}')
-        )
-        SELECT
-            (SELECT array_agg(DISTINCT cedi ORDER BY cedi) FROM base) AS cedis,
-            (SELECT array_agg(DISTINCT tipo_udt ORDER BY tipo_udt) FROM base) AS tipos_udt,
-            (SELECT MIN(fecha) FROM base) AS fecha_min,
-            (SELECT MAX(fecha) FROM base) AS fecha_max
-    """
-    row = con.execute(sql).fetchone()
-    fecha_min = row[2].isoformat() if row[2] else None
-    fecha_max = row[3].isoformat() if row[3] else None
-    return {
-        "cedis": row[0] or [],
-        "tipos_udt": row[1] or [],
-        "fecha_min": fecha_min,
-        "fecha_max": fecha_max,
-    }
-
-# helper para normalizar strings vacíos
+    return duckdb.connect(GOLD_DB, read_only=True)
+import duckdb
+con = _conn()
+print(GOLD_DB)
+print(con.execute("SHOW TABLES;").fetchdf())
+print(con.execute("SHOW VIEWS;").fetchdf())
+#_________________ Utils ________________________________#
 def _none_if_blank(x):
     if x is None:
         return None
@@ -101,45 +25,69 @@ def _none_if_blank(x):
         return None
     return x
 
-# Generar la consulta principal
-def query_picking(con=None, cedi=None, tipo=None, ini=None, fin=None):
+#_________________ Filtros disponibles (desde GOLD) ______#
+@lru_cache(maxsize=32)
+def get_filter_options() -> dict:
     con = _conn()
-    cedi = _none_if_blank(cedi)
-    tipo = _none_if_blank(tipo)
-    ini  = _none_if_blank(ini)
-    fin  = _none_if_blank(fin)
+    cols = con.execute("PRAGMA table_info('productividad_gold');").fetchdf()
+    print(cols)
+    sql = """
+        SELECT
+            array_agg(DISTINCT "Cod. Cedi" ORDER BY "Cod. Cedi")     AS cedis,
+            array_agg(DISTINCT "Cod. Cedi+" ORDER BY "Cod. Cedi+")   AS cedis_plus,
+            array_agg(DISTINCT "Tipo UDT+" ORDER BY "Tipo UDT+")     AS tipos_udt,
+            array_agg(DISTINCT "Zona" ORDER BY "Zona")               AS zonas,
+            array_agg(DISTINCT "Operación" ORDER BY "Operación")     AS operaciones,
+            MIN(Fecha) AS fecha_min,
+            MAX(Fecha) AS fecha_max
+        FROM productividad_gold
+    """
+    row = con.execute(sql).fetchone()
+    return {
+        "cedis": row[0] or [],
+        "cedis_plus": row[1] or [],
+        "tipos_udt": row[2] or [],
+        "zonas": row[3] or [],
+        "operaciones": row[4] or [],
+        "fecha_min": row[5].isoformat() if row[5] else None,
+        "fecha_max": row[6].isoformat() if row[6] else None,
+    }
+
+#_________________ Consulta principal ___________________#
+def query_picking(con=None, cedi=None, cedi_plus=None, tipo=None, zona=None, operacion=None, ini=None, fin=None):
+    con = con or _conn()
 
     where = ["1=1"]
     params = []
 
     if cedi:
-        where.append("cod_cedi = ?")
-        params.append(cedi)
-
+        where.append('"Cod. Cedi" = ?')
+        params.append(str(cedi))
+    if cedi_plus:
+        where.append('"Cod. Cedi+" = ?')
+        params.append(cedi_plus)
     if tipo:
-        where.append("tipo_udt = ?")
+        where.append('"Tipo UDT+" = ?')
         params.append(tipo)
-
-    # fechas (asumiendo columna 'fecha' es DATE/TIMESTAMP compatible con las cadenas ISO)
+    if zona:
+        where.append('"Zona" = ?')
+        params.append(zona)
+    if operacion:
+        where.append('"Operación" = ?')
+        params.append(operacion)
     if ini and fin:
-        where.append("fecha BETWEEN ? AND ?")
+        where.append("Fecha BETWEEN ? AND ?")
         params.extend([ini, fin])
     elif ini:
-        where.append("fecha >= ?")
+        where.append("Fecha >= ?")
         params.append(ini)
     elif fin:
-        where.append("fecha <= ?")
+        where.append("Fecha <= ?")
         params.append(fin)
 
     sql = f"""
-        SELECT
-            fecha,
-            cod_cedi,
-            tipo_udt,
-            -- (tus demás columnas/agregaciones)
-            metricas
-        FROM picking_silver -- o tu origen (tabla/vista/read_parquet)
+        SELECT *
+        FROM productividad_gold
         WHERE {' AND '.join(where)}
     """
-
     return con.execute(sql, params).df()
