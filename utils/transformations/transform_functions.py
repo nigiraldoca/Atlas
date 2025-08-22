@@ -1,6 +1,14 @@
 import pandas as pd
 
 
+# Función para obtener una tabla sumarizada
+def obtener_tabla_agrupada(df, cols_grouping, cols_results, method='sum'):
+
+    df_grouped = df.groupby(cols_grouping).\
+        agg({col: method for col in cols_results}).reset_index()
+
+    return df_grouped
+
 
 # Función para obtener la agregación de un promedio
 def obtener_promedio_agrupado(df, col_result, cols_grouping_sec, agg_method, ignorar_ceros=False, extra_df=None, merge_col=None):

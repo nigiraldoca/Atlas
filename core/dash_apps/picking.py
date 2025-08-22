@@ -5,9 +5,8 @@ import plotly.express as px
 import pandas as pd
 from datetime import date, timedelta
 from core.data.picking_repo import get_filter_options, get_query_picking, get_picking_objectives
-from utils.transformations.transform_functions import obtener_promedio_agrupado
 from utils.graphs.plotly_graphs import grafica_barras_horizontal, grafica_lineas_doble
-from core.services.picking_services import get_objetivos_por_mes, get_productividad_por_mes, get_productividad_por_cedi
+from core.services.picking_services import get_objetivos_por_mes, get_productividad_por_mes, get_productividad_por_cedi, get_productividad_por_hora
 
 
 app = DjangoDash("Picking", suppress_callback_exceptions=True)
@@ -113,7 +112,6 @@ app.layout = html.Div([
 
         # Temporales para pruebas
         dash_table.DataTable(id="tabla"),
-        dash_table.DataTable(id="tabla2"),
 
     ],
     id="picking-main",
@@ -157,8 +155,6 @@ def toggle_sidebar(n, sidebar_style, main_style):
     Output("tabla", "columns"),
     Output("productividad-por-mes", 'figure'),
     Output("productividad-por-cedi", 'figure'),
-    Output("tabla2", "data"),
-    Output("tabla2", "columns"),
     Input("nombre-cedi-dropdown", "value"),
     Input("cedi-dropdown", "value"),
     Input("tipo-dropdown", "value"),
@@ -195,6 +191,9 @@ def actualizar(nombre_cedi, cedi, tipo, zona, d_ini, d_fin):
     # Obtener el promedio de la productividad por CEDI
     productividad_por_cedi = get_productividad_por_cedi(df)
 
+    # Obtener la productividad por hora por mes
+    productividad_por_hora_mes, productividad_por_hora_cedi = get_productividad_por_hora(df)
+
 
     #_____________Generación de las gráficas______________#
 
@@ -208,9 +207,7 @@ def actualizar(nombre_cedi, cedi, tipo, zona, d_ini, d_fin):
     #___________Devolución del Dataframe_______________#
 
     # Data y columnas en el formato que espera dash_table
-    data = productividad_por_mes.to_dict("records")
-    cols = [{"name": c, "id": c} for c in productividad_por_mes.columns]
-    data2 = objetivos.to_dict("records")
-    cols2 = [{"name": c, "id": c} for c in objetivos.columns]
+    data = productividad_por_hora_cedi.to_dict("records")
+    cols = [{"name": c, "id": c} for c in productividad_por_hora_cedi.columns]
 
-    return data, cols, productividad_por_mes_graph, productividad_por_cedi_graph, data2, cols2
+    return data, cols, productividad_por_mes_graph, productividad_por_cedi_graph
