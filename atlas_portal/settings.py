@@ -28,7 +28,7 @@ DEBUG = True
 ALLOWED_HOSTS = [
     "127.0.0.1",
     "localhost",
-    "10.81.231.140",   # tu IP en la red local
+    "10.81.231.58",   # tu IP en la red local
 ]
 
 
